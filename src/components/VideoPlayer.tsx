@@ -48,7 +48,8 @@ export default function VideoPlayer({ playbackId, courseId, lessonId, initialPos
     if (hideControlsTimerRef.current) clearTimeout(hideControlsTimerRef.current)
     hideControlsTimerRef.current = setTimeout(() => {
       const video = videoRef.current
-      if (video && !video.paused && !overControlsRef.current) setControlsShown(false)
+      const controls = video?.parentElement?.querySelector('.video-controls')
+      if (video && !video.paused && !overControlsRef.current && !controls?.contains(document.activeElement)) setControlsShown(false)
     }, 2000)
   }, [])
 
@@ -69,11 +70,31 @@ export default function VideoPlayer({ playbackId, courseId, lessonId, initialPos
   // key, so the overlay hide logic does not stay locked to fullscreen.
   useEffect(() => {
     function onFullscreenChange() {
-      setFullscreen(Boolean(document.fullscreenElement))
+      const nativeVideo = videoRef.current as (HTMLVideoElement & { webkitDisplayingFullscreen?: boolean }) | null
+      setFullscreen(Boolean(document.fullscreenElement || nativeVideo?.webkitDisplayingFullscreen))
     }
     document.addEventListener('fullscreenchange', onFullscreenChange)
     return () => document.removeEventListener('fullscreenchange', onFullscreenChange)
   }, [])
+
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video) return
+    const enter = () => { setFullscreen(true); revealControls() }
+    const leave = () => { setFullscreen(false); revealControls() }
+    video.addEventListener('webkitbeginfullscreen', enter)
+    video.addEventListener('webkitendfullscreen', leave)
+    return () => {
+      video.removeEventListener('webkitbeginfullscreen', enter)
+      video.removeEventListener('webkitendfullscreen', leave)
+    }
+  }, [src, revealControls])
+
+  useEffect(() => {
+    if (!seekNotice) return
+    const timer = window.setTimeout(() => setSeekNotice(''), 4000)
+    return () => window.clearTimeout(timer)
+  }, [seekNotice])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -185,10 +206,15 @@ export default function VideoPlayer({ playbackId, courseId, lessonId, initialPos
       const video = videoRef.current
       if (video && Number.isFinite(video.duration) && video.duration > 0) saveProgress(video.currentTime, video.duration, true)
     }
+    function saveWhenHidden() {
+      if (document.visibilityState === 'hidden') saveBeforeLeaving()
+    }
     window.addEventListener('pagehide', saveBeforeLeaving)
+    document.addEventListener('visibilitychange', saveWhenHidden)
     return () => {
       clearInterval(saveInterval.current)
       window.removeEventListener('pagehide', saveBeforeLeaving)
+      document.removeEventListener('visibilitychange', saveWhenHidden)
       const video = videoRef.current
       // React clears the video ref before passive cleanup when a lesson is
       // replaced. Keep the last observed values so its final progress is saved.
@@ -278,8 +304,10 @@ export default function VideoPlayer({ playbackId, courseId, lessonId, initialPos
     // iOS Safari does not expose requestFullscreen on arbitrary elements.
     if (typeof container.requestFullscreen !== 'function') {
       if (typeof nativeVideo.webkitEnterFullscreen === 'function') {
-        nativeVideo.webkitEnterFullscreen()
-        setFullscreen(true)
+        try {
+          nativeVideo.webkitEnterFullscreen()
+          setFullscreen(true)
+        } catch { setFullscreen(false) }
       }
       return
     }
@@ -296,7 +324,7 @@ export default function VideoPlayer({ playbackId, courseId, lessonId, initialPos
     if (!videoRef.current || !Number.isFinite(videoRef.current.duration)) return
     const requested = Math.max(0, Math.min(videoRef.current.duration, target))
     const allowed = restrictSeeking ? clampSeekTarget(requested, watchedRangesRef.current, videoRef.current.duration) : requested
-    if (requested > allowed + 0.05) setSeekNotice('Watch this part of the video before skipping ahead.')
+    setSeekNotice(requested > allowed + 0.05 ? 'Watch this part of the video before skipping ahead.' : '')
     videoRef.current.currentTime = allowed
     setCurrentTime(allowed)
     revealControls()
@@ -370,7 +398,7 @@ export default function VideoPlayer({ playbackId, courseId, lessonId, initialPos
   const controlsVisible = controlsShown
 
   return (
-    <div className="video-stage" tabIndex={0} role="region" aria-label="Video player" onKeyDown={handlePlayerKeyDown} onPointerDown={revealControls} onMouseMove={() => { if (!controlsShown) revealControls() }} style={{ position: 'relative', overflow: 'hidden', background: '#000', cursor: fullscreen && !controlsShown ? 'none' : 'default' }}>
+    <div className="video-stage video-player" tabIndex={0} role="region" aria-label="Video player" onKeyDown={handlePlayerKeyDown} onFocusCapture={revealControls} onPointerDown={revealControls} onMouseMove={() => { if (!controlsShown) revealControls() }} style={{ position: 'relative', overflow: 'hidden', background: '#000', cursor: fullscreen && !controlsShown ? 'none' : 'default' }}>
       <video
         ref={videoRef}
         onTimeUpdate={handleTimeUpdate}
@@ -384,7 +412,7 @@ export default function VideoPlayer({ playbackId, courseId, lessonId, initialPos
         style={{ width: '100%', height: '100%', objectFit: 'contain' }}
         playsInline
       />
-      {seekNotice && <p role="status" style={{ position: 'absolute', top: 12, left: 12, right: 12, margin: 0, padding: '8px 12px', borderRadius: 6, background: 'rgba(0,0,0,.8)', color: '#fff', fontSize: 12 }}>{seekNotice}</p>}
+      {seekNotice && <p role="status" className="video-seek-notice" style={{ position: 'absolute', top: 12, left: 12, right: 12, margin: 0, padding: '8px 12px', borderRadius: 6, background: 'rgba(0,0,0,.8)', color: '#fff', fontSize: 12 }}>{seekNotice}</p>}
       <div className="video-controls" onMouseEnter={() => { overControlsRef.current = true; if (hideControlsTimerRef.current) clearTimeout(hideControlsTimerRef.current) }} onMouseLeave={() => { overControlsRef.current = false; revealControls() }} style={{
         position: 'absolute', bottom: 0, left: 0, right: 0,
         display: 'block',
@@ -399,14 +427,14 @@ export default function VideoPlayer({ playbackId, courseId, lessonId, initialPos
           <input id={`video-seek-${lessonId ?? courseId}`} type="range" min="0" max={duration || 0} step="0.1" value={Math.min(currentTime, duration || 0)} onChange={(event) => seekTo(Number(event.target.value))} aria-label="Seek video" aria-describedby={restrictSeeking ? `video-seek-hint-${lessonId ?? courseId}` : undefined} style={{ display: 'block', width: '100%', height: 20, accentColor: '#7FA4D1', cursor: 'pointer' }} />
           {restrictSeeking && <span id={`video-seek-hint-${lessonId ?? courseId}`} style={{ display: 'block', marginTop: 4 }}>You can rewind and revisit parts you have watched.</span>}
         </label>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center', gap: 10, minHeight: 42 }}>
-          <span style={{ justifySelf: 'start', color: '#fff', fontSize: 12, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{elapsedStr} / {duration > 0 ? formatTime(duration) : '0:00'}</span>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
+        <div className="video-control-row" style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center', gap: 10, minHeight: 42 }}>
+          <span className="video-time" style={{ justifySelf: 'start', color: '#fff', fontSize: 12, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{elapsedStr} / {duration > 0 ? formatTime(duration) : '0:00'}</span>
+          <div className="video-playback-buttons" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
           <button type="button" onClick={() => seekBy(-10)} aria-label="Rewind 10 seconds" style={controlButtonStyle}><Rewind size={18} /></button>
           <button type="button" onClick={togglePlay} aria-label={playing ? 'Pause video' : 'Play video'} style={{ ...controlButtonStyle, width: 46, height: 46, background: 'var(--blue)', borderColor: 'var(--blue)' }}>{playing ? <Pause size={20} /> : <Play size={20} fill="currentColor" />}</button>
           <button type="button" onClick={() => seekBy(10)} aria-label="Forward 10 seconds" disabled={restrictSeeking && clampSeekTarget(Math.min(duration, currentTime + 10), watchedRangesRef.current, duration) <= currentTime} style={{ ...controlButtonStyle, opacity: restrictSeeking && clampSeekTarget(Math.min(duration, currentTime + 10), watchedRangesRef.current, duration) <= currentTime ? .4 : 1 }}><FastForward size={18} /></button>
           </div>
-          <button type="button" onClick={toggleFullscreen} aria-label={fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'} style={{ ...controlButtonStyle, justifySelf: 'end' }}>{fullscreen ? <Minimize2 size={18} /> : <Maximize2 size={18} />}</button>
+          <button type="button" className="video-fullscreen-button" onClick={toggleFullscreen} aria-label={fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'} style={{ ...controlButtonStyle, justifySelf: 'end' }}>{fullscreen ? <Minimize2 size={18} /> : <Maximize2 size={18} />}</button>
         </div>
       </div>
     </div>

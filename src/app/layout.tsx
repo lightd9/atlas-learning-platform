@@ -5,6 +5,7 @@ import "./prototype-base.css";
 import "./prototype.css";
 import "./mobile.css";
 import "./home.css";
+import "./learner.css";
 
 const dmSans = DM_Sans({
   subsets: ["latin"],
@@ -21,8 +22,8 @@ const plusJakartaSans = Plus_Jakarta_Sans({
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
+  viewportFit: "cover",
+  interactiveWidget: "resizes-content",
 };
 
 export const metadata: Metadata = {

@@ -6,12 +6,13 @@ import { useEffect, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import {
   BarChart3, BookOpen, ChevronRight, CheckCircle2, Clock3,
-  MoreHorizontal, Play, Video, ArrowUpRight,
+  Play, Video, ArrowUpRight,
 } from 'lucide-react'
 import AuthShell from '@/components/AuthShell'
 import CourseCard from '@/components/CourseCard'
 import CourseMarquee from '@/components/CourseMarquee'
 import type { ApiCourse } from '@/types/api'
+import { fetchJson } from '@/lib/client-fetch'
 
 function getGreeting() {
   const h = new Date().getHours()
@@ -45,6 +46,7 @@ function mapCourse(c: ApiCourse, index: number) {
     tone: tones[index % tones.length],
     progress: p ? Math.round(Number(p.percentComplete)) : 0,
     description: c.description,
+    coverImageUrl: c.coverImageUrl,
   }
 }
 
@@ -53,8 +55,11 @@ export default function DashboardPage() {
   const router = useRouter()
   const [courses, setCourses] = useState<ApiCourse[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [retry, setRetry] = useState(0)
 
   useEffect(() => {
+    if (status === 'loading') return
     if (status === 'authenticated' && session?.user?.role === 'ATLAS_ADMIN') {
       router.replace('/admin')
       return
@@ -67,8 +72,13 @@ export default function DashboardPage() {
       router.replace('/admin/courses')
       return
     }
-    fetch('/api/courses').then((r) => r.json()).then((d) => { setCourses(d.courses ?? []); setLoading(false) }).catch(() => setLoading(false))
-  }, [status, session?.user?.role, router])
+    const controller = new AbortController()
+    fetchJson<{ courses: ApiCourse[] }>('/api/courses', { signal: controller.signal }, 'Unable to load your courses.')
+      .then((data) => { setCourses(data.courses ?? []); setLoadError('') })
+      .catch((error) => { if (!controller.signal.aborted) setLoadError(error instanceof Error ? error.message : 'Unable to load your courses.') })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false) })
+    return () => controller.abort()
+  }, [status, session?.user?.role, router, retry])
 
   const firstName = session?.user?.name?.split(' ')[0] || 'there'
   const isParent = session?.user?.role === 'PARENT'
@@ -81,7 +91,7 @@ export default function DashboardPage() {
       const isRecent = p.lastWatchedAt && (Date.now() - new Date(p.lastWatchedAt).getTime() < 48 * 60 * 60 * 1000)
       const action = p.status === 'COMPLETED' ? 'Completed' : p.watchedSeconds > 0 ? 'Continued watching' : 'Started course'
       const when = p.lastWatchedAt ? formatWhen(p.lastWatchedAt) : '—'
-      return { name: c.title, when, action, progress: Math.round(Number(p.percentComplete)), color: p.status === 'COMPLETED' ? 'blue' : 'mint' }
+      return { id: c.id, name: c.title, when, action, progress: Math.round(Number(p.percentComplete)), color: p.status === 'COMPLETED' ? 'blue' : 'mint' }
     })
     .slice(0, 5)
 
@@ -151,6 +161,7 @@ export default function DashboardPage() {
         <Link className="text-button" href="/courses">View all courses <ChevronRight size={16} /></Link>
       </div>
 
+      {loadError && <div className="load-error" role="alert"><p>{loadError}</p><button className="secondary-button" onClick={() => { setLoading(true); setRetry((value) => value + 1) }}>Try again</button></div>}
       {loading
         ? <div className="course-grid">{[0, 1, 2].map((i) => <div key={i} className="course-card" style={{ height: 260, opacity: 0.4 }} />)}</div>
         : mapped.length > 0
@@ -162,12 +173,12 @@ export default function DashboardPage() {
         <section className="panel activity-panel">
           <div className="panel-head">
             <div><p className="eyebrow">Your activity</p><h3>Recent learning</h3></div>
-            <button className="icon-button"><MoreHorizontal size={20} /></button>
+            <Link className="text-button" href="/progress">View progress <ChevronRight size={16} /></Link>
           </div>
           {activity.length === 0
             ? <p className="muted" style={{ padding: 20 }}>No activity yet. Start a course to see your progress here.</p>
             : activity.map((item) => (
-              <div className="activity-row" key={item.name}>
+              <div className="activity-row" key={item.id}>
                 <div className={`activity-icon ${item.color}`}><Play size={14} fill="currentColor" /></div>
                 <div className="activity-info">
                   <strong>{item.name}</strong>

@@ -8,6 +8,7 @@ import { ArrowUpRight } from 'lucide-react'
 import Logo from '@/components/Logo'
 import PasswordInput from '@/components/PasswordInput'
 import BackToHome from '@/components/BackToHome'
+import { fetchJson } from '@/lib/client-fetch'
 
 export default function RegisterForm() {
   const router = useRouter()
@@ -22,38 +23,40 @@ export default function RegisterForm() {
   const [confirm, setConfirm] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [checkError, setCheckError] = useState('')
+  const [retry, setRetry] = useState(0)
 
   useEffect(() => {
     if (!token) { setInvalid(true); setChecking(false); return }
     let active = true
+    setChecking(true)
+    setCheckError('')
     fetch(`/api/public/school-registration?school=${encodeURIComponent(token)}`)
-      .then((res) => res.json())
+      .then((res) => { if (!res.ok) throw new Error('Unable to check registration link.'); return res.json() })
       .then((data) => { if (active) { setSchoolName(data.schoolName ?? null); setInvalid(!data.valid) } })
-      .catch(() => { if (active) setInvalid(true) })
+      .catch(() => { if (active) setCheckError('Unable to check your registration link. Check your connection and try again.') })
       .finally(() => { if (active) setChecking(false) })
     return () => { active = false }
-  }, [token])
+  }, [token, retry])
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError('')
     if (password !== confirm) { setError('Passwords do not match.'); return }
     setLoading(true)
-    const res = await fetch('/api/public/school-registration', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token, name, email, password }),
-    })
-    const data = await res.json().catch(() => ({}))
-    if (!res.ok) { setLoading(false); setError(data.error ?? 'Unable to create your account.'); return }
-    const result = await signIn('credentials', { email, password, redirect: false })
-    setLoading(false)
-    if (result?.error) {
-      router.replace('/login?registered=1')
-      return
-    }
-    router.replace('/dashboard')
-    router.refresh()
+    try {
+      await fetchJson('/api/public/school-registration', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, name, email, password }),
+      }, 'Unable to create your account.')
+      try {
+        const result = await signIn('credentials', { email, password, redirect: false })
+        if (result?.error) { router.replace('/login?registered=1'); return }
+        router.replace('/dashboard')
+        router.refresh()
+      } catch { router.replace('/login?registered=1') }
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Unable to create your account.')
+    } finally { setLoading(false) }
   }
 
   return <div className="login-page register-page">
@@ -70,7 +73,7 @@ export default function RegisterForm() {
       </aside>
       <div className="login-card">
         <BackToHome />
-        {checking ? <p className="muted">Checking your registration link…</p> : invalid ? <>
+        {checking ? <p className="muted">Checking your registration link…</p> : checkError ? <><h1>Create your parent account.</h1><p role="alert">{checkError}</p><button className="secondary-button" onClick={() => setRetry((value) => value + 1)}>Try again</button></> : invalid ? <>
           <h1>Link unavailable.</h1>
           <p className="muted">This parent registration link is invalid, disabled, or the school is inactive. Please ask your school for a current link.</p>
           <p className="login-help">Already have an account? <Link href="/login">Log in</Link>.</p>

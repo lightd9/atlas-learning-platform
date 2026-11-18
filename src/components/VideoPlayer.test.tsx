@@ -59,6 +59,14 @@ describe('watched-only player controls', () => {
     expect(video.currentTime).toBe(20)
   })
 
+  it('keeps fullscreen controls in sync with the iOS native player', async () => {
+    const { video } = await player()
+    fireEvent(video, new Event('webkitbeginfullscreen'))
+    expect(screen.getByRole('button', { name: 'Exit fullscreen' })).toBeInTheDocument()
+    fireEvent(video, new Event('webkitendfullscreen'))
+    expect(screen.getByRole('button', { name: 'Enter fullscreen' })).toBeInTheDocument()
+  })
+
   it('clamps an old resume position to saved watched coverage', async () => {
     const { video } = await player({ initialWatchedRanges: [{ start: 0, end: 20 }], initialPosition: 90 })
     expect(video.currentTime).toBe(20)
@@ -89,6 +97,21 @@ describe('watched-only player controls', () => {
     fireEvent.timeUpdate(video)
     unmount()
     expect(onProgress).toHaveBeenLastCalledWith(5, 100, [{ start: 0, end: 5 }], 5)
+  })
+
+  it('saves watched coverage when a phone backgrounds the page', async () => {
+    const onProgress = vi.fn()
+    const { video } = await player({ onProgress })
+    Object.defineProperty(video, 'paused', { configurable: true, value: false })
+    fireEvent.play(video)
+    act(() => { vi.setSystemTime(now.getTime() + 5_000) })
+    video.currentTime = 5
+    fireEvent.timeUpdate(video)
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+    try {
+      fireEvent(document, new Event('visibilitychange'))
+      expect(onProgress).toHaveBeenLastCalledWith(5, 100, [{ start: 0, end: 5 }], 5)
+    } finally { Reflect.deleteProperty(document, 'visibilityState') }
   })
 
   it('retains unrestricted slider, keyboard and native seeking for previews', async () => {

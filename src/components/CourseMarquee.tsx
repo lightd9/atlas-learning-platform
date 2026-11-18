@@ -29,9 +29,13 @@ export default function CourseMarquee({ children, previousLabel = 'Previous cour
     updateScrollState()
     marquee.addEventListener('scroll', updateScrollState, { passive: true })
     window.addEventListener('resize', updateScrollState)
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateScrollState) : null
+    observer?.observe(marquee)
+    if (marquee.firstElementChild) observer?.observe(marquee.firstElementChild)
     return () => {
       marquee.removeEventListener('scroll', updateScrollState)
       window.removeEventListener('resize', updateScrollState)
+      observer?.disconnect()
     }
   }, [updateScrollState])
 
@@ -39,8 +43,10 @@ export default function CourseMarquee({ children, previousLabel = 'Previous cour
     const marquee = marqueeRef.current
     if (!marquee) return
     const card = marquee.querySelector<HTMLElement>('.course-marquee-item')
-    const step = card ? card.offsetWidth + 20 : 300
-    marquee.scrollBy({ left: dir * step, behavior: 'smooth' })
+    const track = marquee.querySelector<HTMLElement>('.course-marquee-track')
+    const gap = track ? parseFloat(window.getComputedStyle(track).gap) || 20 : 20
+    const step = card ? card.offsetWidth + gap : 300
+    marquee.scrollBy({ left: dir * step, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
   }
 
   return (

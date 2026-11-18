@@ -27,31 +27,33 @@ export default function LoginForm() {
     setError('')
     setLoading(true)
 
-    const result = await signIn('credentials', {
-      email,
-      password,
-      remember,
-      redirect: false,
-    })
+    try {
+      const result = await signIn('credentials', {
+        email,
+        password,
+        remember,
+        redirect: false,
+      })
 
-    setLoading(false)
-
-    if (result?.error) {
-      setError('Invalid email or password. Please try again.')
-    } else {
-      const session = await getSession()
-      const destination = session?.user?.role === 'ATLAS_ADMIN' || session?.user?.role === 'ATLAS_EMPLOYEE'
-        ? '/admin'
-        : session?.user?.role === 'INSTRUCTOR'
-          ? '/admin/courses'
-          : callbackUrl
-      if (session?.user?.mustChangePassword) {
-        router.replace(`/change-password?callbackUrl=${encodeURIComponent(destination)}`)
+      if (result?.error) {
+        setError('Invalid email or password. Please try again.')
       } else {
-        router.replace(destination)
+        const session = await getSession()
+        const destination = session?.user?.role === 'ATLAS_ADMIN' || session?.user?.role === 'ATLAS_EMPLOYEE'
+          ? '/admin'
+          : session?.user?.role === 'INSTRUCTOR'
+            ? '/admin/courses'
+            : callbackUrl
+        if (session?.user?.mustChangePassword) {
+          router.replace(`/change-password?callbackUrl=${encodeURIComponent(destination)}`)
+        } else {
+          router.replace(destination)
+        }
+        router.refresh()
       }
-      router.refresh()
-    }
+    } catch {
+      setError('Unable to sign in. Check your connection and try again.')
+    } finally { setLoading(false) }
   }
 
   return <div className="login-page">
@@ -65,7 +67,7 @@ export default function LoginForm() {
       <h1>Welcome back.</h1>
       <p className="muted">Log in with the email address your school used to invite you.</p>
       <form onSubmit={handleSubmit}>
-        {error && <p style={{ color: '#00000', fontSize: 12, marginBottom: 16, padding: '10px 14px', background: '#b42318', borderRadius: 8 }}>{error}</p>}
+        {error && <p role="alert" style={{ color: '#fff', fontSize: 14, marginBottom: 16, padding: '10px 14px', background: '#b42318', borderRadius: 8 }}>{error}</p>}
         <label htmlFor="email">Email address</label>
         <input id="email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@school.org" required />
         <label htmlFor="password">Password</label>

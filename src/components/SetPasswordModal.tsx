@@ -1,7 +1,7 @@
 'use client'
 
-import { useState } from 'react'
-import { X } from 'lucide-react'
+import { useId, useState } from 'react'
+import AppModal from '@/components/AppModal'
 import PasswordInput from '@/components/PasswordInput'
 
 interface SetPasswordModalProps {
@@ -27,6 +27,7 @@ export default function SetPasswordModal({
   onConfirm,
   onClose,
 }: SetPasswordModalProps) {
+  const formId = useId()
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
   const [localError, setLocalError] = useState('')
@@ -40,28 +41,27 @@ export default function SetPasswordModal({
   }
 
   return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20, zIndex: 50 }}>
-      <div className="panel" style={{ width: '100%', maxWidth: 440, padding: 24 }}>
-        <div className="panel-head">
-          <div><p className="eyebrow">{subjectLabel ?? subject}</p><h3>{title}</h3></div>
-          <button className="icon-button" onClick={onClose} aria-label="Close"><X size={17} /></button>
-        </div>
-        <p className="muted" style={{ fontSize: 13, lineHeight: 1.5 }}>{description}<br /><strong>{subject}</strong></p>
-        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 16 }}>
-          <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'flex', flexDirection: 'column', gap: 5 }}>
-            New password
-            <PasswordInput autoComplete="new-password" minLength={8} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 8 characters" style={{ height: 40, borderRadius: 8, border: '1px solid var(--line)', padding: '0 12px', fontSize: 13, width: '100%' }} />
-          </label>
-          <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'flex', flexDirection: 'column', gap: 5 }}>
-            Confirm new password
-            <PasswordInput autoComplete="new-password" minLength={8} value={confirm} onChange={(event) => setConfirm(event.target.value)} placeholder="Repeat the password" style={{ height: 40, borderRadius: 8, border: '1px solid var(--line)', padding: '0 12px', fontSize: 13, width: '100%' }} />
-          </label>
-          {(localError || error) && <p role="alert" style={{ color: '#b42318', fontSize: 12, margin: 0 }}>{localError || error}</p>}
-          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-            <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Saving...' : confirmLabel}</button>
-          </div>
-        </form>
-      </div>
-    </div>
+    <AppModal
+      title={title}
+      eyebrow={subjectLabel ?? subject}
+      description={description}
+      width={440}
+      dirty={password !== '' || confirm !== ''}
+      onClose={onClose}
+      footer={<button className="primary-button" type="submit" form={formId} disabled={busy}>{busy ? 'Saving...' : confirmLabel}</button>}
+    >
+      <p className="muted" style={{ margin: '0 0 16px' }}><strong>{subject}</strong></p>
+      <form id={formId} onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'flex', flexDirection: 'column', gap: 5 }}>
+          New password
+          <PasswordInput autoComplete="new-password" minLength={8} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 8 characters" style={{ height: 40, borderRadius: 8, border: '1px solid var(--line)', padding: '0 12px', fontSize: 13, width: '100%' }} />
+        </label>
+        <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'flex', flexDirection: 'column', gap: 5 }}>
+          Confirm new password
+          <PasswordInput autoComplete="new-password" minLength={8} value={confirm} onChange={(event) => setConfirm(event.target.value)} placeholder="Repeat the password" style={{ height: 40, borderRadius: 8, border: '1px solid var(--line)', padding: '0 12px', fontSize: 13, width: '100%' }} />
+        </label>
+        {(localError || error) && <p role="alert" style={{ color: '#b42318', fontSize: 12, margin: 0 }}>{localError || error}</p>}
+      </form>
+    </AppModal>
   )
 }

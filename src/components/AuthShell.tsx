@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { ReactNode, useEffect, useState } from 'react'
+import { ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { useSession, signOut } from 'next-auth/react'
 import {
   BarChart3, BookOpen, ChevronRight, HeartHandshake, Home, LogOut,
@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import Logo from '@/components/Logo'
 import NotificationBell from '@/components/NotificationBell'
+import { useFocusTrap } from '@/hooks/useFocusTrap'
 
 function getInitials(name: string) {
   return name.split(' ').map((n) => n[0]).join('')
@@ -17,6 +18,10 @@ function getInitials(name: string) {
 
 export default function AuthShell({ children, active }: { children: ReactNode; active: string }) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [compact, setCompact] = useState(false)
+  const sidebarRef = useRef<HTMLElement>(null)
+  const sidebarId = useId()
+  const mainId = useId()
   const { data: session } = useSession()
   const pathname = usePathname()
   const user = session?.user
@@ -26,21 +31,54 @@ export default function AuthShell({ children, active }: { children: ReactNode; a
   const isInstructor = user?.role === 'INSTRUCTOR'
   const initials = user?.name ? getInitials(user.name) : '??'
   const [schoolName, setSchoolName] = useState<string | null>(null)
+  const drawerOpen = compact && sidebarOpen
+  useFocusTrap(sidebarRef, drawerOpen)
+
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 1023px)')
+    const update = () => {
+      setCompact(media.matches)
+      if (!media.matches) setSidebarOpen(false)
+    }
+    update()
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
+
+  useEffect(() => { setSidebarOpen(false) }, [pathname])
+
+  useEffect(() => {
+    if (!drawerOpen) return
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setSidebarOpen(false)
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.body.style.overflow = previousOverflow
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [drawerOpen])
 
   useEffect(() => {
     fetch('/api/school').then((r) => r.json()).then((d) => setSchoolName(d.schoolName)).catch(() => {})
   }, [])
 
-  return <div className="app-shell">
-    <header className="topbar">
-      <button className="icon-button mobile-menu" aria-label="Open menu" onClick={() => setSidebarOpen(true)}><Menu size={20} /></button>
-      <Logo />
-      <div className="top-search"><Search size={17} /><input placeholder="Search courses" aria-label="Search courses" /></div>
+  return <div className="app-shell learner-shell">
+    <a className="skip-link" href={`#${mainId}`}>Skip to content</a>
+    <header className="topbar" inert={drawerOpen}>
+      <button type="button" className="icon-button mobile-menu" aria-label="Open menu" aria-expanded={drawerOpen} aria-controls={sidebarId} onClick={() => setSidebarOpen(true)}><Menu size={20} /></button>
+      <Link href="/dashboard" className="learner-brand" aria-label="Atlas Learning overview"><Logo /></Link>
+      <form className="top-search header-course-search" action="/courses" role="search"><Search size={17} /><input type="search" name="q" placeholder="Search courses" aria-label="Search courses" /></form>
       <nav className="top-nav">
         <Link href="/courses">Explore <ChevronRight size={14} /></Link>
         {isHeadteacher && <Link href="/school/analytics">Analysis</Link>}
         {(isAtlasAdmin || isInstructor) && <Link href="/admin/courses">Course studio</Link>}
-        <button>Support</button>
+        <Link href="/help">Support</Link>
       </nav>
       <div className="top-actions">
         <span className="school-name">{schoolName || 'Atlas Learning'}</span>
@@ -50,11 +88,11 @@ export default function AuthShell({ children, active }: { children: ReactNode; a
       </div>
     </header>
     <div className="body-layout">
-      {sidebarOpen && <button className="sidebar-scrim" aria-label="Close menu" onClick={() => setSidebarOpen(false)} />}
-      <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
+      {drawerOpen && <button type="button" className="sidebar-scrim" aria-label="Close menu" tabIndex={-1} onClick={() => setSidebarOpen(false)} />}
+      <aside id={sidebarId} ref={sidebarRef} className={`sidebar ${drawerOpen ? 'open' : ''}`} role={drawerOpen ? 'dialog' : undefined} aria-modal={drawerOpen || undefined} aria-label="Workspace navigation" aria-hidden={compact && !drawerOpen ? true : undefined} inert={compact && !drawerOpen} tabIndex={-1}>
         <div className="sidebar-head">
           <Logo />
-          <button className="icon-button close-menu" onClick={() => setSidebarOpen(false)} aria-label="Close menu"><X size={19} /></button>
+          <button type="button" className="icon-button close-menu" onClick={() => setSidebarOpen(false)} aria-label="Close menu" data-dialog-initial-focus><X size={19} /></button>
         </div>
         <div className="side-label">Workspace</div>
         {isInstructor ? <>
@@ -91,7 +129,7 @@ export default function AuthShell({ children, active }: { children: ReactNode; a
           <button className="logout" onClick={() => signOut({ callbackUrl: '/login' })}><LogOut size={17} /> Sign out</button>
         </div>
       </aside>
-      <main className="main-content">{children}</main>
+      <main id={mainId} tabIndex={-1} className="main-content" inert={drawerOpen}>{children}</main>
     </div>
   </div>
 }

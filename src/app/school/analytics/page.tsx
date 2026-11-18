@@ -8,6 +8,7 @@ import AuthShell from '@/components/AuthShell'
 import AdminShell from '@/components/AdminShell'
 import Metric from '@/components/Metric'
 import type { ApiAnalytics } from '@/types/api'
+import { fetchJson } from '@/lib/client-fetch'
 
 const toneColors: Record<string, string> = {
   blue: '#2B5EA2',
@@ -26,7 +27,7 @@ function formatMinutes(mins: number) {
 }
 
 function buildChartPath(series: { minutes: number }[]) {
-  if (series.length === 0) return { line: '', area: '', coords: [] }
+  if (series.length === 0) return { line: '', area: '', coords: [], max: 1 }
 
   const width = 620
   const height = 210
@@ -45,7 +46,7 @@ function buildChartPath(series: { minutes: number }[]) {
     path += ` Q${prev.x} ${prev.y} ${mid.x} ${mid.y} T${coords[i].x} ${coords[i].y}`
   }
   const area = `${path} V210 H0 Z`
-  return { line: path, area, coords }
+  return { line: path, area, coords, max }
 }
 
 function AnalyticsPageContent() {
@@ -56,13 +57,20 @@ function AnalyticsPageContent() {
   const [loading, setLoading] = useState(true)
   const [hover, setHover] = useState<number | null>(null)
   const [activityDays, setActivityDays] = useState<7 | 14 | 30>(30)
+  const [loadError, setLoadError] = useState('')
+  const [retry, setRetry] = useState(0)
 
   useEffect(() => {
-    fetch(`/api/school/analytics${selectedSchoolId ? `?schoolId=${encodeURIComponent(selectedSchoolId)}` : ''}`).then((r) => {
-      if (!r.ok) throw new Error('API error')
-      return r.json()
-    }).then((d) => { setAnalytics(d); setLoading(false) }).catch(() => setLoading(false))
-  }, [selectedSchoolId])
+    const controller = new AbortController()
+    setLoading(true)
+    setAnalytics(null)
+    setHover(null)
+    fetchJson<ApiAnalytics>(`/api/school/analytics${selectedSchoolId ? `?schoolId=${encodeURIComponent(selectedSchoolId)}` : ''}`, { signal: controller.signal }, 'Unable to load school analytics.')
+      .then((data) => { setAnalytics(data); setLoadError('') })
+      .catch((error) => { if (!controller.signal.aborted) setLoadError(error instanceof Error ? error.message : 'Unable to load school analytics.') })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false) })
+    return () => controller.abort()
+  }, [selectedSchoolId, retry])
 
   const schoolName = selectedSchoolId ? 'Selected school' : session?.user?.schoolId ? 'Your school' : 'Atlas Learning'
   const Shell: any = selectedSchoolId ? AdminShell : AuthShell
@@ -85,17 +93,46 @@ function AnalyticsPageContent() {
     return `conic-gradient(${stops.join(', ')})`
   }, [analytics])
 
+  function exportReport() {
+    if (!analytics) return
+    const rows = [
+      ['School learning report', schoolName],
+      ['Active teachers', analytics.activeTeachers], ['Pending teachers', analytics.pendingTeachers],
+      ['Courses completed', analytics.coursesCompleted], ['Learning time (minutes)', analytics.totalLearningMinutes],
+      ['Average progress (%)', analytics.averageProgress], [],
+      ['Teacher', 'Progress', 'Status', 'Last active'],
+      ...analytics.teacherActivity.map((teacher) => [teacher.name, teacher.progress, teacher.status, teacher.lastActive]), [],
+      ['Course', 'Completion share (%)'], ...analytics.courseBreakdown.map((course) => [course.title, course.percent]), [],
+      [`Learning activity: last ${activityDays} days`], ['Date', 'Minutes'],
+      ...chart.series.map((point) => [point.label, point.minutes]),
+    ]
+    const csv = rows.map((row) => row.map((value) => {
+      const text = String(value ?? '')
+      const safe = /^\s*[=+@-]/.test(text) ? `'${text}` : text
+      return `"${safe.replace(/"/g, '""')}"`
+    }).join(',')).join('\r\n')
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'atlas-school-learning-report.csv'
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
   return <Shell active={shellActive}>
     <div className="page-wrap">
       <div className="page-heading compact">
         <div>
-          <p className="eyebrow">{schoolName} Â· Headteacher view</p>
+          <p className="eyebrow">{schoolName} · Headteacher view</p>
           <h1>School analytics</h1>
           <p className="muted">A clear view of how your team is learning.</p>
         </div>
-        <button className="secondary-button"><FileUp size={17} /> Export report</button>
+        <button type="button" className="secondary-button" onClick={exportReport} disabled={!analytics || loading}><FileUp size={17} /> Export report</button>
       </div>
 
+      {loadError && <div className="load-error" role="alert"><p>{loadError}</p><button className="secondary-button" onClick={() => setRetry((value) => value + 1)}>Try again</button></div>}
       {loading
         ? <div className="metric-grid admin-mobile-two-column">{[0, 1, 2, 3].map((i) => <div key={i} className="metric-card" style={{ height: 90, opacity: 0.4 }} />)}</div>
         : analytics && <>
@@ -127,10 +164,10 @@ function AnalyticsPageContent() {
                 </label>
               </div>
               <div className="chart">
-                <div className="chart-y"><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0</span></div>
-                <div className="chart-area" onMouseLeave={() => setHover(null)}>
+                <div className="chart-y" aria-label="Learning time in minutes">{[1, .75, .5, .25, 0].map((part) => <span key={part}>{Math.round(chart.max * part)}m</span>)}</div>
+                <div className="chart-area">
                   <div className="grid-lines" />
-                  {chart.series.length > 1 ? <>
+                  {chart.series.length > 0 ? <>
                     <svg viewBox="0 0 620 210" preserveAspectRatio="none" aria-label="Learning activity trend">
                       <defs>
                         <linearGradient id="fill" x1="0" y1="0" x2="0" y2="1">
@@ -146,15 +183,16 @@ function AnalyticsPageContent() {
                           cx={c.x}
                           cy={c.y}
                           r={hover === i ? 6 : 3.5}
-                          fill="#00000"
+                          fill="#fff"
                           stroke="#2B5EA2"
                           strokeWidth={2}
                           onMouseEnter={() => setHover(i)}
+                          onPointerDown={() => setHover(i)}
                         />
                       ))}
                     </svg>
                     {hover !== null && chart.series[hover] && (
-                      <div className="chart-tooltip" style={{ left: `${(chart.coords[hover].x / 620) * 100}%`, top: `${(chart.coords[hover].y / 210) * 100}%` }}>
+                      <div className="chart-tooltip" style={{ left: `${Math.max(12, Math.min(88, (chart.coords[hover].x / 620) * 100))}%`, top: `${(chart.coords[hover].y / 210) * 100}%` }}>
                         <strong>{chart.series[hover].minutes}m</strong>
                         <span>{chart.series[hover].label}</span>
                       </div>
@@ -167,6 +205,7 @@ function AnalyticsPageContent() {
                   </div>
                 </div>
               </div>
+              {chart.series.length > 0 && <div className="chart-detail"><label htmlFor="activity-date">Activity date<select id="activity-date" className="period-select" value={hover ?? chart.series.length - 1} onChange={(event) => setHover(Number(event.target.value))}>{chart.series.map((point, index) => <option key={index} value={index}>{point.label}</option>)}</select></label><output aria-live="polite">{chart.series[hover ?? chart.series.length - 1].minutes} minutes</output></div>}
             </section>
 
             <section className="panel">
@@ -192,17 +231,16 @@ function AnalyticsPageContent() {
             <div className="panel-head">
               <div><p className="eyebrow">Individual progress</p><h3>Teacher activity</h3></div>
             </div>
-            <div className="table-wrap">
-              <table>
-                <thead><tr><th>Teacher</th><th>Progress</th><th>Status</th><th>Last active</th><th /></tr></thead>
-                <tbody>
-                  {analytics.teacherActivity.map((t) => (
-                    <tr key={t.name}>
-                      <td><span className="table-avatar">{t.initials}</span><strong>{t.name}</strong></td>
-                      <td>{t.progress}</td>
-                      <td><span className={`status ${t.status === 'Active' ? 'success' : 'pending'}`}><i />{t.status}</span></td>
-                      <td>{t.lastActive}</td>
-                      <td />
+            <div className="table-wrap responsive-table-wrap">
+              <table className="responsive-table" role="table" aria-label="Teacher learning activity">
+                <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Teacher</th><th scope="col" role="columnheader">Progress</th><th scope="col" role="columnheader">Status</th><th scope="col" role="columnheader">Last active</th></tr></thead>
+                <tbody role="rowgroup">
+                  {analytics.teacherActivity.map((t, index) => (
+                    <tr role="row" key={`${t.name}-${index}`}>
+                      <td role="cell" className="responsive-name"><span className="table-avatar">{t.initials}</span><strong>{t.name}</strong></td>
+                      <td role="cell" data-label="Progress">{t.progress}</td>
+                      <td role="cell" data-label="Status"><span className={`status ${t.status === 'Active' ? 'success' : 'pending'}`}><i />{t.status}</span></td>
+                      <td role="cell" data-label="Last active">{t.lastActive}</td>
                     </tr>
                   ))}
                 </tbody>
