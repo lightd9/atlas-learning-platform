@@ -2,6 +2,8 @@
 
 Atlas is a multi-school learning platform for professional development. Atlas administrators manage schools, users, course publication, school access, and platform analytics. Instructors own and maintain their courses. Headteachers manage teachers and school analytics. Teachers and headteachers consume assigned courses and record progress.
 
+https://cbt.atlassupport.co.uk
+
 ## Stack
 
 - Next.js 15 App Router, React 19, and TypeScript (strict mode)
